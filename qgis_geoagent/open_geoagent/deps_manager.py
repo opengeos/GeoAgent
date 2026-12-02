@@ -601,105 +601,77 @@ def _find_python_executable() -> str:
         if python_exe:
             return python_exe
 
-    if platform.system() != "Windows":
-        start = len(candidates)
-        prefix_candidates = (
-            getattr(sys, "base_prefix", None),
-            getattr(sys, "base_exec_prefix", None),
-            getattr(sys, "_base_prefix", None),
-            sys.prefix,
-        )
-        for prefix in prefix_candidates:
-            if not prefix:
-                continue
-            for name in _python_executable_names():
-                _add_existing_python_candidate(
-                    candidates, seen, os.path.join(prefix, "bin", name)
-                )
-                _add_existing_python_candidate(
-                    candidates, seen, os.path.join(prefix, name)
-                )
-
-        exe_dir = os.path.dirname(sys.executable)
+    start = len(candidates)
+    windows = platform.system() == "Windows" or sys.platform == "win32"
+    prefix_candidates = (
+        getattr(sys, "base_prefix", None),
+        getattr(sys, "base_exec_prefix", None),
+        getattr(sys, "_base_prefix", None),
+        sys.prefix,
+    )
+    for prefix in prefix_candidates:
+        if not prefix:
+            continue
         for name in _python_executable_names():
             _add_existing_python_candidate(
-                candidates, seen, os.path.join(exe_dir, name)
+                candidates, seen, os.path.join(prefix, "bin", name)
             )
+            _add_existing_python_candidate(candidates, seen, os.path.join(prefix, name))
 
-        for name in _python_executable_names():
-            _add_existing_python_candidate(candidates, seen, shutil.which(name))
-        python_exe = _first_usable_python_candidate(candidates[start:], rejected)
-        if python_exe:
-            return python_exe
-
-        details = "\n".join(f"  {item}" for item in rejected[:8])
-        if len(rejected) > 8:
-            details += f"\n  ... {len(rejected) - 8} more rejected candidates"
-
-        raise RuntimeError(
-            "Could not find a Python interpreter for dependency installation.\n"
-            f"sys.executable is not a usable Python interpreter: {sys.executable}\n"
-            "OpenGeoAgent cannot safely run QGIS itself as a Python executable."
-            + (f"\nRejected Python candidates:\n{details}" if details else "")
-        )
-
-    # Strategy 2: Check if sys.executable is already Python
-    exe_name = os.path.basename(sys.executable).lower()
-    if exe_name in ("python.exe", "python3.exe"):
-        return sys.executable
-
-    # Strategy 3: Use sys._base_prefix to find the Python installation.
-    # On QGIS Windows, sys._base_prefix typically points to
-    # C:\Program Files\QGIS 3.x\apps\Python3x\
-    base_prefix = getattr(sys, "_base_prefix", None) or sys.prefix
-    python_in_prefix = os.path.join(base_prefix, "python.exe")
-    if os.path.isfile(python_in_prefix):
-        return python_in_prefix
-
-    # Strategy 4: Look for python.exe next to sys.executable
     exe_dir = os.path.dirname(sys.executable)
-    for name in ("python.exe", "python3.exe"):
-        candidate = os.path.join(exe_dir, name)
-        if os.path.isfile(candidate):
-            return candidate
+    for name in _python_executable_names():
+        _add_existing_python_candidate(candidates, seen, os.path.join(exe_dir, name))
 
-    # Strategy 5: Walk up from sys.executable to find apps/Python3x/python.exe
-    # Typical QGIS layout: .../QGIS 3.x/bin/qgis-bin.exe
-    #                       .../QGIS 3.x/apps/Python3x/python.exe
-    parent = os.path.dirname(exe_dir)
-    apps_dir = os.path.join(parent, "apps")
-    if os.path.isdir(apps_dir):
-        best_candidate = None
-        best_version_num = -1
-        for entry in os.listdir(apps_dir):
-            lower_entry = entry.lower()
-            if not lower_entry.startswith("python"):
-                continue
-            suffix = lower_entry.removeprefix("python")
-            digits = "".join(ch for ch in suffix if ch.isdigit())
-            if not digits:
-                continue
-            try:
-                version_num = int(digits)
-            except ValueError:
-                continue
-            candidate = os.path.join(apps_dir, entry, "python.exe")
-            if os.path.isfile(candidate) and version_num > best_version_num:
-                best_version_num = version_num
-                best_candidate = candidate
-        if best_candidate:
-            return best_candidate
+    if windows:
+        # QGIS and OSGeo4W layouts keep the real interpreter in
+        # ``<root>/apps/Python3x/python.exe`` next to ``<root>/bin``. The copy
+        # in ``bin`` relies on PYTHONHOME from the QGIS launcher, so it cannot
+        # start on its own (issue #149).
+        for path in _windows_apps_python_candidates(exe_dir):
+            _add_existing_python_candidate(candidates, seen, path)
 
-    # Strategy 6: Use shutil.which as last resort
-    which_python = shutil.which("python")
-    if which_python:
-        return which_python
+    for name in _python_executable_names():
+        _add_existing_python_candidate(candidates, seen, shutil.which(name))
+    python_exe = _first_usable_python_candidate(candidates[start:], rejected)
+    if python_exe:
+        return python_exe
+
+    details = "\n".join(f"  {item}" for item in rejected[:8])
+    if len(rejected) > 8:
+        details += f"\n  ... {len(rejected) - 8} more rejected candidates"
 
     raise RuntimeError(
         "Could not find a Python interpreter for dependency installation.\n"
-        f"sys.executable is not Python: {sys.executable}\n"
+        f"sys.executable is not a usable Python interpreter: {sys.executable}\n"
         "OpenGeoAgent cannot safely run QGIS itself as a Python executable."
+        + (f"\nRejected Python candidates:\n{details}" if details else "")
     )
+
+
+def _windows_apps_python_candidates(exe_dir: str) -> List[str]:
+    """Return ``apps/Python3x/python.exe`` paths near a Windows QGIS binary.
+
+    Args:
+        exe_dir: Directory holding ``sys.executable``, usually ``<root>/bin``.
+
+    Returns:
+        Existing interpreter paths, the current Python version first and then
+        newer versions before older ones.
+    """
+    apps_dir = os.path.join(os.path.dirname(exe_dir), "apps")
+    if not os.path.isdir(apps_dir):
+        return []
+    current = sys.version_info.major * 100 + sys.version_info.minor
+    found: List[Tuple[int, str]] = []
+    for entry in os.listdir(apps_dir):
+        match = re.fullmatch(r"python(\d)(\d+)", entry.lower())
+        if not match:
+            continue
+        candidate = os.path.join(apps_dir, entry, "python.exe")
+        if os.path.isfile(candidate):
+            found.append((int(match.group(1)) * 100 + int(match.group(2)), candidate))
+    found.sort(key=lambda item: (item[0] != current, -item[0]))
+    return [path for _version, path in found]
 
 
 def _create_venv_with_env_builder(venv_dir: str) -> bool:
@@ -858,7 +830,10 @@ def create_venv(venv_dir: str) -> str:
     """Create a virtual environment at the specified path.
 
     When uv is available, uses ``uv venv`` which is faster and does not
-    require pip to be bootstrapped inside the venv.
+    require pip to be bootstrapped inside the venv. uv first tries the QGIS
+    Python interpreter and then falls back to a uv-managed Python of the same
+    version, which covers QGIS builds whose bundled interpreter cannot start
+    outside QGIS.
 
     Otherwise uses a multi-strategy approach to handle embedded Python
     environments where ``sys.executable`` may point to the QGIS application
@@ -907,31 +882,40 @@ def create_venv(venv_dir: str) -> str:
     # reuse the broken app-bundle interpreter.
     if _uv_usable():
         uv_path = get_uv_path()
-        uv_python = python_exe or _python_version_spec()
-        cmd = [uv_path, "venv"]
-        if python_exe is None:
-            cmd.append("--managed-python")
-        cmd += ["--python", uv_python, venv_dir]
-        result = subprocess.run(  # nosec B603
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env=env,
-            **kwargs,
-        )
-        if result.returncode == 0 and os.path.isfile(python_path):
-            usable, reason = _python_executable_usable(python_path)
-            if usable:
-                return python_path
-            uv_error = (
-                "uv created a virtual environment, but its Python could not "
-                f"start: {reason}"
+        # Try the QGIS interpreter first so the venv matches it exactly. If it
+        # is missing or uv cannot use it (for example an OSGeo4W python3.exe
+        # that only starts with the launcher's PYTHONHOME, issue #149), let uv
+        # provide a managed Python of the same version instead.
+        attempts = []
+        if python_exe is not None:
+            attempts.append(["--python", python_exe])
+        attempts.append(["--managed-python", "--python", _python_version_spec()])
+        uv_errors = []
+        for attempt in attempts:
+            result = subprocess.run(  # nosec B603
+                [uv_path, "venv", *attempt, venv_dir],
+                capture_output=True,
+                text=True,
+                timeout=600,
+                env=env,
+                **kwargs,
             )
-        elif result.returncode != 0:
-            uv_error = result.stderr or result.stdout or ""
-        # uv venv failed — clean up and fall through to pip strategies
-        _cleanup_partial_venv(venv_dir)
+            if result.returncode == 0 and os.path.isfile(python_path):
+                usable, reason = _python_executable_usable(python_path)
+                if usable:
+                    return python_path
+                uv_errors.append(
+                    "uv created a virtual environment, but its Python could "
+                    f"not start: {reason}"
+                )
+            elif result.returncode != 0:
+                uv_errors.append(
+                    (result.stderr or result.stdout or "").strip()
+                    or f"exit code {result.returncode}"
+                )
+            # Clean up before the next attempt or the pip strategies.
+            _cleanup_partial_venv(venv_dir)
+        uv_error = "\n".join(uv_errors)
 
     # Strategy 1: Subprocess with the real Python executable
     subprocess_error = ""
