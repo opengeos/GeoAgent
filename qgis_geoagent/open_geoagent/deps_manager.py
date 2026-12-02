@@ -886,20 +886,26 @@ def create_venv(venv_dir: str) -> str:
         # is missing or uv cannot use it (for example an OSGeo4W python3.exe
         # that only starts with the launcher's PYTHONHOME, issue #149), let uv
         # provide a managed Python of the same version instead.
+        # The managed attempt may download a Python, so it gets more time.
         attempts = []
         if python_exe is not None:
-            attempts.append(["--python", python_exe])
-        attempts.append(["--managed-python", "--python", _python_version_spec()])
+            attempts.append((["--python", python_exe], 120))
+        attempts.append((["--managed-python", "--python", _python_version_spec()], 600))
         uv_errors = []
-        for attempt in attempts:
-            result = subprocess.run(  # nosec B603
-                [uv_path, "venv", *attempt, venv_dir],
-                capture_output=True,
-                text=True,
-                timeout=600,
-                env=env,
-                **kwargs,
-            )
+        for attempt, timeout in attempts:
+            try:
+                result = subprocess.run(  # nosec B603
+                    [uv_path, "venv", *attempt, venv_dir],
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    env=env,
+                    **kwargs,
+                )
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                uv_errors.append(f"{type(exc).__name__}: {exc}")
+                _cleanup_partial_venv(venv_dir)
+                continue
             if result.returncode == 0 and os.path.isfile(python_path):
                 usable, reason = _python_executable_usable(python_path)
                 if usable:

@@ -136,3 +136,40 @@ def test_create_venv_falls_back_to_uv_managed_python(
             venv_dir,
         ],
     ]
+
+
+def test_create_venv_falls_back_after_uv_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A timed-out uv attempt must not abort the fallback chain."""
+    import subprocess
+
+    from open_geoagent import deps_manager
+    import open_geoagent.uv_manager as uv_manager
+
+    venv_dir = str(tmp_path / "venv")
+    expected_python = Path(deps_manager.get_venv_python_path(venv_dir))
+    timeouts = []
+
+    def fake_run(cmd, timeout=None, **_kwargs):
+        if cmd[:2] != ["/tmp/uv", "venv"]:
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        timeouts.append(timeout)
+        if "--managed-python" not in cmd:
+            Path(venv_dir).mkdir(parents=True, exist_ok=True)
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        assert not Path(venv_dir).exists(), "partial venv was not cleaned up"
+        expected_python.parent.mkdir(parents=True, exist_ok=True)
+        expected_python.write_text("", encoding="utf-8")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(deps_manager, "python_runtime_supported", lambda: True)
+    monkeypatch.setattr(deps_manager, "_uv_usable", lambda: True)
+    monkeypatch.setattr(uv_manager, "get_uv_path", lambda: "/tmp/uv")
+    monkeypatch.setattr(
+        deps_manager, "_find_python_executable", lambda: "C:/QGIS/python.exe"
+    )
+    monkeypatch.setattr(deps_manager.subprocess, "run", fake_run)
+
+    assert deps_manager.create_venv(venv_dir) == str(expected_python)
+    assert timeouts == [120, 600]
