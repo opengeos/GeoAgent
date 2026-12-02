@@ -262,4 +262,4 @@ Qt dialog, notebook modal, web prompt, or CLI prompt.
 - [Safety](safety.md)
 - [Factory API](factory.md)
 - [Contributing](contributing.md)
-- [Examples](examples/intro.md)
+- [Examples](examples/intro.md) ([source notebooks](https://github.com/opengeos/GeoAgent/tree/main/docs/examples))
