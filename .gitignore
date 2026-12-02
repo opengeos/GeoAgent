@@ -97,7 +97,7 @@ ENV/
 # Rope project settings
 .ropeproject
 
-# mkdocs documentation
+# Zensical documentation
 /site
 
 # mypy
@@ -115,3 +115,6 @@ CLAUDE.md
 docs/examples/codex_example_map.png
 scripts/
 symbology-style.db
+
+# Markdown generated from notebooks by scripts/convert_notebooks.py
+docs/examples/*.md
