@@ -56,8 +56,14 @@ on:
 #     (shared across pushes, so cancel-in-progress dedupes rapid synchronizes)
 #   - issue_comment on PR N               -> claude-review-issue_comment-N-<comment id>
 #     (unique per comment, so it never cancels — and is never cancelled by — anything)
+#   - a bot push on PR N                  -> claude-review-pull_request_target-N-bot-<run id>
+#     (unique per run. pre-commit.ci pushes an auto-format commit seconds after
+#     a PR opens; in the shared `push` slot that run, which the job's `if:` then
+#     skips for its Bot sender, would cancel the in-flight review first, so the
+#     PR would get no review at all. A bot-sent event is never reviewed, so it
+#     must not supersede anything.)
 concurrency:
-  group: claude-review-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event.comment.id || 'push' }}
+  group: claude-review-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event.comment.id || (github.event.sender.type == 'Bot' && format('bot-{0}', github.run_id)) || 'push' }}
   cancel-in-progress: true
 
 jobs:
@@ -223,6 +229,12 @@ jobs:
           # and posts comments with the minimal-scope GITHUB_TOKEN, never runs the
           # PR's code, and restricts tools via claude_args below.
           allowed_non_write_users: "*"
+          # claude-code-action 1.0.288 and later skip every pull request from a fork
+          # ("Skipped, because allow_fork_prs is not true") unless this is set, and
+          # the check still passes, so nothing shows the review is missing. Fork PRs
+          # are the ones this pull_request_target workflow exists for; the job's `if:`
+          # above decides which are eligible.
+          allow_fork_prs: "true"
           prompt: |
             Perform a thorough code review of pull request ${{ github.repository }}/pull/${{ steps.pr.outputs.number }}.
 
