@@ -584,3 +584,23 @@ def test_h3_invalid_timeout_uses_h3_default(
     result = _get_generate_image().__wrapped__("Map", model="MiniMax-H3-Image")
     assert result["success"]
     assert captured["timeout"] == 600
+
+
+def test_h3_item_error_details_are_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report string errors and errors without message or code readably."""
+    _use_minimax_env(monkeypatch)
+    _stub_minimax_urlopen(
+        monkeypatch,
+        {
+            "data": [
+                {"url": "https://example.com/map.jpg"},
+                {"error": "quota exceeded"},
+                {"error": {"type": "server"}},
+            ]
+        },
+        {},
+    )
+    result = _get_generate_image().__wrapped__("Map", model="MiniMax-H3-Image", n=3)
+    assert result["success"] and len(result["errors"]) == 2
+    assert "quota exceeded" in result["errors"][0]
+    assert "server" in result["errors"][1] and "None" not in result["errors"][1]

@@ -497,7 +497,11 @@ def _generate_minimax_image(
             continue
         error = item.get("error")
         if isinstance(error, dict):
-            errors.append(f"item {index}: {error.get('message') or error.get('code')}")
+            detail = error.get("message") or error.get("code") or error
+            errors.append(f"item {index}: {detail}")
+            continue
+        if error:
+            errors.append(f"item {index}: {error}")
             continue
         revised_prompt = item.get("revised_prompt") or ""
         if item.get("url"):
@@ -583,6 +587,8 @@ def image_generation_tools() -> list[Any]:
             "a picture."
         ),
         available_in=("full", "fast"),
+        # Decided when the tool list is built (per agent). If the key changes
+        # afterwards, the ImportError fallback below still reports clearly.
         requires_packages=() if _minimax_image_enabled() else ("openai",),
     )
     def generate_image(
