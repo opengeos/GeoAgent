@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from geoagent.core.config import GeoAgentConfig, ProviderName
@@ -27,9 +28,49 @@ def _openai_token_params(model_id: str, max_tokens: int | None) -> dict[str, int
     return {"max_tokens": max_tokens}
 
 
+# Matches current Claude model ids such as ``claude-opus-4-6``,
+# ``us.anthropic.claude-sonnet-4-5-20250929-v1:0`` or
+# ``anthropic/claude-opus-4.7``. Legacy ids (``claude-3-7-sonnet``) don't match.
+_CLAUDE_MODEL_RE = re.compile(
+    r"claude-(opus|sonnet|haiku|fable|mythos)(?:-(\d+)(?:[-.](\d{1,2})(?!\d))?)?"
+)
+
+
+def _claude_rejects_sampling_params(model_id: str) -> bool:
+    """Return True for Claude models that reject an explicit ``temperature``.
+
+    Claude Opus 4.7 and later, Sonnet 5 and later, Haiku 5 and later, and all
+    Fable and Mythos models reject sampling parameters (Sonnet 5.5 and Haiku
+    5.5 reject non-default values, which GeoAgent cannot know). Older models
+    such as Opus 4.6, Sonnet 4.6, Haiku 4.5 and the Claude 3 family accept it.
+
+    Args:
+        model_id: Model identifier, optionally prefixed by a provider or
+            region (``anthropic/``, ``us.anthropic.``).
+
+    Returns:
+        True when ``temperature`` must not be sent for this model.
+    """
+    match = _CLAUDE_MODEL_RE.search(str(model_id or "").lower())
+    if not match:
+        return False
+    family, major, minor = match.groups()
+    if family in ("fable", "mythos"):
+        return True
+    if major is None:
+        # An alias without a version, such as ``claude-opus-latest``.
+        return True
+    version = (int(major), int(minor or 0))
+    if family == "opus":
+        return version >= (4, 7)
+    return version >= (5, 0)
+
+
 def _model_uses_default_temperature_only(model_id: str) -> bool:
     """Return True for model families that reject explicit temperature values."""
     normalized = str(model_id or "").lower()
+    if _claude_rejects_sampling_params(normalized):
+        return True
     return normalized.startswith(
         (
             "gpt-5",
@@ -70,7 +111,9 @@ def resolve_model(config: GeoAgentConfig | None = None, **overrides: Any) -> Any
         model_id = cfg.model or os.environ.get(
             "BEDROCK_MODEL", "us.anthropic.claude-sonnet-4-6"
         )
-        params = {"temperature": cfg.temperature}
+        params = {}
+        if not _model_uses_default_temperature_only(model_id):
+            params["temperature"] = cfg.temperature
         params.update(_token_param("max_tokens", cfg.max_tokens))
         return BedrockModel(model_id=model_id, params=params)
 
@@ -152,10 +195,13 @@ def resolve_model(config: GeoAgentConfig | None = None, **overrides: Any) -> Any
         kwargs: dict[str, Any] = {}
         if cfg.max_tokens is not None:
             kwargs["max_tokens"] = int(cfg.max_tokens)
+        params = {}
+        if not _model_uses_default_temperature_only(model_id):
+            params["temperature"] = cfg.temperature
         return AnthropicModel(
             client_args=client_args or None,
             model_id=model_id,
-            params={"temperature": cfg.temperature},
+            params=params,
             **kwargs,
         )
 
