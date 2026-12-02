@@ -225,16 +225,24 @@ def _is_image_model_permission_error(exc: Exception) -> bool:
     )
 
 
-def _image_timeout() -> float:
-    """Return the image-generation request timeout in seconds."""
+def _image_timeout(default: float = DEFAULT_IMAGE_TIMEOUT) -> float:
+    """Return the image-generation request timeout in seconds.
+
+    Args:
+        default: Timeout used when ``GEOAGENT_IMAGE_TIMEOUT`` is unset,
+            not a number, or not positive.
+
+    Returns:
+        The configured timeout, or ``default``.
+    """
     raw = os.environ.get("GEOAGENT_IMAGE_TIMEOUT", "").strip()
     if not raw:
-        return DEFAULT_IMAGE_TIMEOUT
+        return default
     try:
         timeout = float(raw)
     except ValueError:
-        return DEFAULT_IMAGE_TIMEOUT
-    return timeout if timeout > 0 else DEFAULT_IMAGE_TIMEOUT
+        return default
+    return timeout if timeout > 0 else default
 
 
 def _generate_openai_image(
@@ -402,8 +410,7 @@ def _generate_minimax_image(
             payload["aspect_ratio"] = ratio
         else:
             payload["size"] = h3_size or "auto"
-        if not os.environ.get("GEOAGENT_IMAGE_TIMEOUT", "").strip():
-            timeout = MINIMAX_H3_DEFAULT_TIMEOUT
+        timeout = _image_timeout(MINIMAX_H3_DEFAULT_TIMEOUT)
     else:
         if not isinstance(n, int) or not 1 <= n <= MINIMAX_MAX_IMAGES:
             payload["n"] = 1
@@ -603,10 +610,10 @@ def image_generation_tools() -> list[Any]:
             model: Image model to use, including MiniMax-H3-Image or
                 MiniMax-H3-Image-Highspeed. H3 uses the regional API unless
                 overridden by ``MINIMAX_H3_IMAGE_ENDPOINT``. Defaults to
-                ``GEOAGENT_IMAGE_MODEL`` when set, otherwise the backend default. MiniMax is used only
-                when no model is requested or the requested model is a
-                MiniMax model, so an explicit OpenAI model still reaches
-                OpenAI.
+                ``GEOAGENT_IMAGE_MODEL`` when set, otherwise the backend
+                default. MiniMax is used only when no model is requested or
+                the requested model is a MiniMax model, so an explicit
+                OpenAI model still reaches OpenAI.
             output_dir: Optional directory for the generated image.
             aspect_ratio: MiniMax aspect ratio (for example ``1:1`` or
                 ``16:9``). When set it takes priority over ``size``.

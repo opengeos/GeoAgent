@@ -568,3 +568,19 @@ def test_h3_size_is_sent_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert result["success"]
     assert captured["payload"]["size"] == "2720x1536"
+
+
+@pytest.mark.parametrize("value", ["invalid", "0", "-5"])
+def test_h3_invalid_timeout_uses_h3_default(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """An unusable timeout setting falls back to the H3 default, not 180 s."""
+    _use_minimax_env(monkeypatch)
+    monkeypatch.setenv("GEOAGENT_IMAGE_TIMEOUT", value)
+    captured: dict = {}
+    _stub_minimax_urlopen(
+        monkeypatch, {"data": [{"url": "https://example.com/map.jpg"}]}, captured
+    )
+    result = _get_generate_image().__wrapped__("Map", model="MiniMax-H3-Image")
+    assert result["success"]
+    assert captured["timeout"] == 600
