@@ -18,7 +18,6 @@ from nbconvert import MarkdownExporter
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NOTEBOOK_DIRS = ["docs/examples"]
-REPO_URL = "https://github.com/opengeos/GeoAgent"
 
 
 def convert_notebook(nb_path: pathlib.Path) -> pathlib.Path:
@@ -34,11 +33,12 @@ def convert_notebook(nb_path: pathlib.Path) -> pathlib.Path:
     exporter = MarkdownExporter()
     body, _ = exporter.from_notebook_node(notebook)
 
-    rel_path = nb_path.relative_to(ROOT)
+    # Link to the notebook file that Zensical copies into the built site, so
+    # the download always matches the source of the rendered page.
     header = (
         f"[![Download notebook]"
         f"(https://img.shields.io/badge/Download-notebook-blue)]"
-        f"({REPO_URL}/blob/main/{rel_path.as_posix()})\n\n"
+        f"({nb_path.name})\n\n"
     )
 
     md_path = nb_path.with_suffix(".md")

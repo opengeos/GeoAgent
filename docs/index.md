@@ -262,4 +262,4 @@ Qt dialog, notebook modal, web prompt, or CLI prompt.
 - [Safety](safety.md)
 - [Factory API](factory.md)
 - [Contributing](contributing.md)
-- [Examples](examples/intro.ipynb)
+- [Examples](examples/intro.md)
