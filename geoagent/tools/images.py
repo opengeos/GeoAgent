@@ -113,6 +113,18 @@ def _write_unique_image(
         return path
 
 
+def _is_ascii_int(value: str) -> bool:
+    """Return whether ``value`` is a non-empty run of ASCII digits.
+
+    Args:
+        value: Text to check.
+
+    Returns:
+        True when ``int(value)`` is safe and the text holds only 0-9.
+    """
+    return value.isascii() and value.isdecimal()
+
+
 def _h3_ratio_ok(width: int, height: int) -> bool:
     """Return whether ``width:height`` lies within H3's 1:3 to 3:1 range.
 
@@ -142,7 +154,7 @@ def _h3_shape_error(size: str, aspect_ratio: str) -> str:
         parts = aspect_ratio.split(":")
         if (
             len(parts) == 2
-            and all(p.isdigit() and 1 <= int(p) <= 300 for p in parts)
+            and all(_is_ascii_int(p) and 1 <= int(p) <= 300 for p in parts)
             and _h3_ratio_ok(int(parts[0]), int(parts[1]))
         ):
             return ""
@@ -153,7 +165,7 @@ def _h3_shape_error(size: str, aspect_ratio: str) -> str:
     if not size or size == "auto":
         return ""
     parts = size.lower().split("x")
-    if len(parts) == 2 and all(p.isdigit() and int(p) > 0 for p in parts):
+    if len(parts) == 2 and all(_is_ascii_int(p) and int(p) > 0 for p in parts):
         width, height = int(parts[0]), int(parts[1])
         if 655_360 <= width * height <= 20_000_000 and _h3_ratio_ok(width, height):
             return ""
@@ -380,7 +392,8 @@ def _generate_minimax_image(
                 "model": resolved_model,
                 "error": "H3 image count must be between 1 and 10.",
             }
-        shape_error = _h3_shape_error(str(size or "").strip(), ratio)
+        h3_size = str(size or "").strip().lower()
+        shape_error = _h3_shape_error(h3_size, ratio)
         if shape_error:
             return {"success": False, "model": resolved_model, "error": shape_error}
         if fmt == "base64":
@@ -388,7 +401,7 @@ def _generate_minimax_image(
         if ratio:
             payload["aspect_ratio"] = ratio
         else:
-            payload["size"] = size or "auto"
+            payload["size"] = h3_size or "auto"
         if not os.environ.get("GEOAGENT_IMAGE_TIMEOUT", "").strip():
             timeout = MINIMAX_H3_DEFAULT_TIMEOUT
     else:

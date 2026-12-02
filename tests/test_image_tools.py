@@ -535,6 +535,8 @@ def test_h3_custom_endpoint_is_model_specific(monkeypatch: pytest.MonkeyPatch) -
         ("100x100", "", "size"),
         ("4000x1000", "", "size"),
         ("big", "", "size"),
+        ("1024\u00b2x1024", "", "size"),
+        ("auto", "\u00b2:1", "aspect_ratio"),
         ("auto", "4:1", "aspect_ratio"),
         ("auto", "0:1", "aspect_ratio"),
         ("auto", "wide", "aspect_ratio"),
@@ -552,3 +554,17 @@ def test_h3_invalid_shape_is_reported_before_post(
     )
     assert not captured
     assert not result["success"] and message in result["error"]
+
+
+def test_h3_size_is_sent_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Send the same lowercase, stripped size that validation accepted."""
+    _use_minimax_env(monkeypatch)
+    captured: dict = {}
+    _stub_minimax_urlopen(
+        monkeypatch, {"data": [{"url": "https://example.com/map.jpg"}]}, captured
+    )
+    result = _get_generate_image().__wrapped__(
+        "Map", model="MiniMax-H3-Image", size=" 2720X1536 "
+    )
+    assert result["success"]
+    assert captured["payload"]["size"] == "2720x1536"
