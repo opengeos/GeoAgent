@@ -54,7 +54,8 @@ pytest -q
 If you change documentation, build the docs locally when possible:
 
 ```bash
-mkdocs build
+python scripts/convert_notebooks.py
+zensical build
 ```
 
 Keep changes focused. Avoid unrelated formatting churn or broad refactors in

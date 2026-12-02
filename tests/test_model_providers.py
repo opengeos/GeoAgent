@@ -8,7 +8,7 @@ import types
 import pytest
 
 from geoagent.core.config import GeoAgentConfig
-from geoagent.core.model import resolve_model
+from geoagent.core.model import _claude_rejects_sampling_params, resolve_model
 
 
 def _install_fake_openai_responses_model(monkeypatch):
@@ -674,3 +674,126 @@ def test_openai_codex_reports_openai_version_requirement(monkeypatch) -> None:
 
     with pytest.raises(ImportError, match=r"requires the openai package"):
         resolve_model(GeoAgentConfig(provider="openai-codex", model="gpt-5.5"))
+
+
+def _install_fake_strands_model(monkeypatch, module_name: str, class_name: str):
+    """Install a fake Strands model class that records constructor kwargs.
+
+    Args:
+        monkeypatch: The pytest monkeypatch fixture.
+        module_name: Module under ``strands.models`` to fake, e.g. ``anthropic``.
+        class_name: Model class name exposed by that module.
+
+    Returns:
+        The fake model class.
+    """
+    fake_cls = type(
+        class_name,
+        (),
+        {"__init__": lambda self, **kwargs: setattr(self, "kwargs", kwargs)},
+    )
+    module = types.ModuleType(f"strands.models.{module_name}")
+    setattr(module, class_name, fake_cls)
+    monkeypatch.setitem(sys.modules, "strands", types.ModuleType("strands"))
+    monkeypatch.setitem(
+        sys.modules, "strands.models", types.ModuleType("strands.models")
+    )
+    monkeypatch.setitem(sys.modules, f"strands.models.{module_name}", module)
+    return fake_cls
+
+
+@pytest.mark.parametrize(
+    ("model_id", "rejects"),
+    [
+        ("claude-opus-5-5", True),
+        ("claude-opus-5", True),
+        ("claude-opus-4-8", True),
+        ("claude-opus-4-7", True),
+        ("claude-sonnet-5-5", True),
+        ("claude-sonnet-5", True),
+        ("claude-haiku-5-5", True),
+        ("claude-fable-5-2", True),
+        ("claude-mythos-5-2", True),
+        ("us.anthropic.claude-opus-4-7-v1:0", True),
+        ("anthropic/claude-opus-4.7", True),
+        ("anthropic/claude-sonnet-5-5", True),
+        ("claude-opus-4-6", False),
+        ("claude-sonnet-4-6", False),
+        ("claude-haiku-4-5", False),
+        ("claude-sonnet-4-20250514", False),
+        ("claude-opus-4-1-20250805", False),
+        ("anthropic.claude-sonnet-4-5-20250929-v1:0", False),
+        ("us.anthropic.claude-sonnet-4-6", False),
+        ("anthropic/claude-3-7-sonnet-20250219", False),
+        ("gpt-4o", False),
+        ("qwen/qwen3-32b", False),
+    ],
+)
+def test_claude_rejects_sampling_params(model_id: str, rejects: bool) -> None:
+    """Verify which Claude model ids must not receive a temperature."""
+    assert _claude_rejects_sampling_params(model_id) is rejects
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected_params"),
+    [
+        ("claude-opus-5-5", {}),
+        ("claude-sonnet-4-6", {"temperature": 0.2}),
+    ],
+)
+def test_resolve_anthropic_temperature(monkeypatch, model_id, expected_params) -> None:
+    """Verify the anthropic provider omits temperature for newer Claude models."""
+    fake_cls = _install_fake_strands_model(monkeypatch, "anthropic", "AnthropicModel")
+
+    model = resolve_model(
+        GeoAgentConfig(provider="anthropic", model=model_id, temperature=0.2)
+    )
+
+    assert isinstance(model, fake_cls)
+    assert model.kwargs["model_id"] == model_id
+    assert model.kwargs["params"] == expected_params
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected_config"),
+    [
+        ("us.anthropic.claude-opus-4-7-v1:0", {"max_tokens": 1024}),
+        ("us.anthropic.claude-sonnet-4-6", {"temperature": 0.2, "max_tokens": 1024}),
+        (
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123",
+            {"max_tokens": 1024},
+        ),
+        (
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/"
+            "us.anthropic.claude-sonnet-4-6",
+            {"temperature": 0.2, "max_tokens": 1024},
+        ),
+    ],
+)
+def test_resolve_bedrock_temperature(monkeypatch, model_id, expected_config) -> None:
+    """Verify the bedrock provider omits temperature for newer Claude models."""
+    fake_cls = _install_fake_strands_model(monkeypatch, "bedrock", "BedrockModel")
+
+    model = resolve_model(
+        GeoAgentConfig(
+            provider="bedrock", model=model_id, temperature=0.2, max_tokens=1024
+        )
+    )
+
+    assert isinstance(model, fake_cls)
+    # BedrockModel takes inference settings as top-level config, not ``params``.
+    assert model.kwargs == {"model_id": model_id, **expected_config}
+
+
+def test_resolve_openrouter_claude_omits_temperature(monkeypatch) -> None:
+    """Verify proxy providers omit temperature for newer Claude models."""
+    _install_fake_openai_model(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    model = resolve_model(
+        GeoAgentConfig(
+            provider="openrouter", model="anthropic/claude-opus-4.7", temperature=0.2
+        )
+    )
+
+    assert "temperature" not in model.kwargs["params"]

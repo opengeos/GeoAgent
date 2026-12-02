@@ -5,18 +5,9 @@ bump-my-version
 click
 codespell
 flake8
-
 ipykernel
 livereload
-mkdocs
-mkdocs-git-revision-date-localized-plugin
-mkdocs-git-revision-date-plugin
-mkdocs-jupyter>=0.26.3
-mkdocs-material>=9.8.0
-mkdocs-pdf-export-plugin
-mkdocstrings
-mkdocstrings-crystal
-mkdocstrings-python-legacy
+mkdocstrings-python
 nbconvert
 nbformat
 pygments
@@ -27,3 +18,4 @@ sphinx
 twine
 watchdog
 wheel
+zensical
