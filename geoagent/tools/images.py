@@ -27,6 +27,9 @@ SUPPORTED_IMAGE_QUALITIES = {"low", "medium", "high", "auto"}
 MINIMAX_DEFAULT_IMAGE_MODEL = "image-01"
 MINIMAX_H3_MODELS = {"MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"}
 MINIMAX_IMAGE_MODELS = {"image-01", "image-01-live"} | MINIMAX_H3_MODELS
+# The H3 endpoint waits up to 600 s server-side and recommends a client timeout
+# of at least that long; used unless GEOAGENT_IMAGE_TIMEOUT is set explicitly.
+MINIMAX_H3_DEFAULT_TIMEOUT = 600.0
 MINIMAX_H3_ENDPOINTS = {
     "global_en": "https://api.minimax.io/v1/images/generations",
     "cn_zh": "https://api.minimax.cn/v1/images/generations",
@@ -71,6 +74,41 @@ def _output_dir(output_dir: str | None = None) -> Path:
         path = Path(tempfile.gettempdir()) / "geoagent_images"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _write_unique_image(
+    out_dir: Path, stem: str, index: int, extension: str, image_bytes: bytes
+) -> Path:
+    """Write image bytes to a new file that never replaces an existing one.
+
+    Args:
+        out_dir: Directory to write the image into.
+        stem: Filename stem derived from the prompt.
+        index: One-based position of the image in its batch.
+        extension: File extension without the leading dot.
+        image_bytes: Encoded image data.
+
+    Returns:
+        The path of the file that was created.
+
+    Raises:
+        OSError: If the file cannot be created or written.
+    """
+    base = f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}-{index}"
+    attempt = 0
+    while True:
+        name = base if attempt == 0 else f"{base}-{attempt}"
+        path = out_dir / f"{name}.{extension}"
+        try:
+            with open(path, "xb") as f:
+                f.write(image_bytes)
+        except FileExistsError:
+            attempt += 1
+            continue
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
+        return path
 
 
 def _safe_image_stem(value: str | None = None) -> str:
@@ -296,7 +334,8 @@ def _generate_minimax_image(
             payload["aspect_ratio"] = ratio
         else:
             payload["size"] = size or "auto"
-        timeout = max(timeout, 600.0)
+        if not os.environ.get("GEOAGENT_IMAGE_TIMEOUT", "").strip():
+            timeout = MINIMAX_H3_DEFAULT_TIMEOUT
     else:
         if not isinstance(n, int) or not 1 <= n <= MINIMAX_MAX_IMAGES:
             payload["n"] = 1
@@ -404,12 +443,17 @@ def _generate_minimax_image(
             extension, mime_type = _image_format(
                 image_bytes, MINIMAX_DEFAULT_IMAGE_FORMAT
             )
-            stem = _safe_image_stem(prompt)
-            suffix = time.strftime("%Y%m%d-%H%M%S")
-            path = (
-                _output_dir(output_dir or None) / f"{stem}-{suffix}-{index}.{extension}"
-            )
-            path.write_bytes(image_bytes)
+            try:
+                path = _write_unique_image(
+                    _output_dir(output_dir or None),
+                    _safe_image_stem(prompt),
+                    index,
+                    extension,
+                    image_bytes,
+                )
+            except OSError as exc:
+                errors.append(f"item {index}: could not save image: {exc}")
+                continue
             images.append(
                 {
                     "path": str(path),
@@ -490,8 +534,8 @@ def image_generation_tools() -> list[Any]:
             quality: One of low, medium, high, or auto. Ignored by MiniMax.
             model: Image model to use, including MiniMax-H3-Image or
                 MiniMax-H3-Image-Highspeed. H3 uses the regional API unless
-                overridden by ``MINIMAX_H3_IMAGE_ENDPOINT``. Defaults to ``GEOAGENT_IMAGE_MODEL``
-                when set, otherwise the backend default. MiniMax is used only
+                overridden by ``MINIMAX_H3_IMAGE_ENDPOINT``. Defaults to
+                ``GEOAGENT_IMAGE_MODEL`` when set, otherwise the backend default. MiniMax is used only
                 when no model is requested or the requested model is a
                 MiniMax model, so an explicit OpenAI model still reaches
                 OpenAI.
@@ -501,7 +545,10 @@ def image_generation_tools() -> list[Any]:
             response_format: MiniMax output format, ``url`` or ``base64``.
                 H3 also accepts ``b64_json``.
             seed: Optional image-01 random seed.
-            n: Number of MiniMax images to generate (1-10 for H3, 1-9 for image-01).
+            n: Number of MiniMax images to generate (1-10 for H3, 1-9 for
+                image-01). With H3 base64 output, ``n`` times the image area
+                must stay under the provider's batch pixel limit (80 million
+                for JPEG), so large sizes need a smaller ``n`` or URL output.
             prompt_optimizer: Enable image-01 prompt optimization.
                 H3 enables enhancement by default.
             subject_reference: Optional image-01 character reference image

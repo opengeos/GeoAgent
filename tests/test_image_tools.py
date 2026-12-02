@@ -32,6 +32,8 @@ def _use_minimax_env(monkeypatch):
         "MINIMAX_H3_IMAGE_ENDPOINT",
         "MINIMAX_IMAGE_RESPONSE_FORMAT",
         "GEOAGENT_IMAGE_MODEL",
+        "GEOAGENT_IMAGE_TIMEOUT",
+        "GEOAGENT_IMAGE_OUTPUT_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -419,7 +421,7 @@ def test_generate_h3_images_preserves_partial_success(
         "response_format": "url",
         "size": "2720x1536",
     }
-    assert captured["timeout"] == 600
+    assert captured["timeout"] == 5.0
     assert result["success"] and result["success_count"] == result["failed_count"] == 1
     assert result["url"] == "https://example.com/map.jpg"
     assert result["images"][0]["revised_prompt"] == "A relief map"
@@ -456,7 +458,35 @@ def test_generate_h3_highspeed_base64_in_china(
         "n": 1,
     }
     assert result["success"] and result["images"][0]["mime_type"] == "image/jpeg"
-    assert next(tmp_path.glob("*.jpg")).read_bytes() == image
+    saved = Path(result["images"][0]["path"])
+    assert saved.suffix == ".jpg"
+    assert saved.read_bytes() == image
+    assert captured["timeout"] == 600
+
+
+def test_h3_base64_same_prompt_does_not_overwrite(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Two saves with the same prompt in the same second keep both files."""
+    _use_minimax_env(monkeypatch)
+    monkeypatch.setattr("time.strftime", lambda *_args: "20260101-000000")
+    paths = []
+    for payload in (b"\xff\xd8\xff\xe0one", b"\xff\xd8\xff\xe0two"):
+        _stub_minimax_urlopen(
+            monkeypatch,
+            {"data": [{"b64_json": base64.b64encode(payload).decode()}]},
+            {},
+        )
+        result = _get_generate_image().__wrapped__(
+            "Same map",
+            model="MiniMax-H3-Image",
+            response_format="base64",
+            output_dir=str(tmp_path),
+        )
+        paths.append(Path(result["path"]))
+    assert paths[0] != paths[1]
+    assert paths[0].read_bytes().endswith(b"one")
+    assert paths[1].read_bytes().endswith(b"two")
 
 
 def test_h3_unsupported_reference_is_reported_before_post(
@@ -485,3 +515,15 @@ def test_h3_custom_endpoint_is_model_specific(monkeypatch: pytest.MonkeyPatch) -
     result = _get_generate_image().__wrapped__("Draw a map", model="MiniMax-H3-Image")
     assert result["success"]
     assert captured["url"] == "https://example.com/h3/generate"
+
+    _stub_minimax_urlopen(
+        monkeypatch,
+        {
+            "base_resp": {"status_code": 0},
+            "data": {"image_urls": ["https://example.com/map.jpg"]},
+        },
+        captured,
+    )
+    result = _get_generate_image().__wrapped__("Draw a map", model="image-01")
+    assert result["success"]
+    assert captured["url"] == "https://api.minimax.io/v1/image_generation"
