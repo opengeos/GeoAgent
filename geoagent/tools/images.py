@@ -100,15 +100,67 @@ def _write_unique_image(
         name = base if attempt == 0 else f"{base}-{attempt}"
         path = out_dir / f"{name}.{extension}"
         try:
-            with open(path, "xb") as f:
-                f.write(image_bytes)
+            f = open(path, "xb")
         except FileExistsError:
             attempt += 1
             continue
+        try:
+            with f:
+                f.write(image_bytes)
         except OSError:
             path.unlink(missing_ok=True)
             raise
         return path
+
+
+def _h3_ratio_ok(width: int, height: int) -> bool:
+    """Return whether ``width:height`` lies within H3's 1:3 to 3:1 range.
+
+    Args:
+        width: Positive width component.
+        height: Positive height component.
+
+    Returns:
+        True when the ratio is between 1:3 and 3:1 inclusive.
+    """
+    return width * 3 >= height and height * 3 >= width
+
+
+def _h3_shape_error(size: str, aspect_ratio: str) -> str:
+    """Return an error message for an invalid H3 size or aspect ratio.
+
+    Args:
+        size: ``auto`` or ``WIDTHxHEIGHT``; ignored when ``aspect_ratio`` is set.
+        aspect_ratio: Empty, ``auto`` or ``X:Y`` with X and Y from 1 to 300.
+
+    Returns:
+        An error message, or an empty string when the values are valid.
+    """
+    if aspect_ratio:
+        if aspect_ratio == "auto":
+            return ""
+        parts = aspect_ratio.split(":")
+        if (
+            len(parts) == 2
+            and all(p.isdigit() and 1 <= int(p) <= 300 for p in parts)
+            and _h3_ratio_ok(int(parts[0]), int(parts[1]))
+        ):
+            return ""
+        return (
+            "H3 aspect_ratio must be auto or X:Y with X and Y from 1 to 300 "
+            "and a ratio between 1:3 and 3:1."
+        )
+    if not size or size == "auto":
+        return ""
+    parts = size.lower().split("x")
+    if len(parts) == 2 and all(p.isdigit() and int(p) > 0 for p in parts):
+        width, height = int(parts[0]), int(parts[1])
+        if 655_360 <= width * height <= 20_000_000 and _h3_ratio_ok(width, height):
+            return ""
+    return (
+        "H3 size must be auto or WIDTHxHEIGHT with 655360-20000000 pixels "
+        "and an aspect ratio between 1:3 and 3:1."
+    )
 
 
 def _safe_image_stem(value: str | None = None) -> str:
@@ -328,6 +380,9 @@ def _generate_minimax_image(
                 "model": resolved_model,
                 "error": "H3 image count must be between 1 and 10.",
             }
+        shape_error = _h3_shape_error(str(size or "").strip(), ratio)
+        if shape_error:
+            return {"success": False, "model": resolved_model, "error": shape_error}
         if fmt == "base64":
             payload["response_format"] = "b64_json"
         if ratio:

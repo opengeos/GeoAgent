@@ -527,3 +527,28 @@ def test_h3_custom_endpoint_is_model_specific(monkeypatch: pytest.MonkeyPatch) -
     result = _get_generate_image().__wrapped__("Draw a map", model="image-01")
     assert result["success"]
     assert captured["url"] == "https://api.minimax.io/v1/image_generation"
+
+
+@pytest.mark.parametrize(
+    ("size", "aspect_ratio", "message"),
+    [
+        ("100x100", "", "size"),
+        ("4000x1000", "", "size"),
+        ("big", "", "size"),
+        ("auto", "4:1", "aspect_ratio"),
+        ("auto", "0:1", "aspect_ratio"),
+        ("auto", "wide", "aspect_ratio"),
+    ],
+)
+def test_h3_invalid_shape_is_reported_before_post(
+    monkeypatch: pytest.MonkeyPatch, size: str, aspect_ratio: str, message: str
+) -> None:
+    """Reject H3 sizes and ratios outside the provider limits without a request."""
+    _use_minimax_env(monkeypatch)
+    captured: dict = {}
+    _stub_minimax_urlopen(monkeypatch, {}, captured)
+    result = _get_generate_image().__wrapped__(
+        "Map", model="MiniMax-H3-Image", size=size, aspect_ratio=aspect_ratio
+    )
+    assert not captured
+    assert not result["success"] and message in result["error"]
