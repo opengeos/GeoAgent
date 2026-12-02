@@ -755,13 +755,13 @@ def test_resolve_anthropic_temperature(monkeypatch, model_id, expected_params) -
 
 
 @pytest.mark.parametrize(
-    ("model_id", "expected_params"),
+    ("model_id", "expected_config"),
     [
         ("us.anthropic.claude-opus-4-7-v1:0", {"max_tokens": 1024}),
         ("us.anthropic.claude-sonnet-4-6", {"temperature": 0.2, "max_tokens": 1024}),
     ],
 )
-def test_resolve_bedrock_temperature(monkeypatch, model_id, expected_params) -> None:
+def test_resolve_bedrock_temperature(monkeypatch, model_id, expected_config) -> None:
     """Verify the bedrock provider omits temperature for newer Claude models."""
     fake_cls = _install_fake_strands_model(monkeypatch, "bedrock", "BedrockModel")
 
@@ -772,7 +772,8 @@ def test_resolve_bedrock_temperature(monkeypatch, model_id, expected_params) -> 
     )
 
     assert isinstance(model, fake_cls)
-    assert model.kwargs == {"model_id": model_id, "params": expected_params}
+    # BedrockModel takes inference settings as top-level config, not ``params``.
+    assert model.kwargs == {"model_id": model_id, **expected_config}
 
 
 def test_resolve_openrouter_claude_omits_temperature(monkeypatch) -> None:

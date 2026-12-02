@@ -111,11 +111,12 @@ def resolve_model(config: GeoAgentConfig | None = None, **overrides: Any) -> Any
         model_id = cfg.model or os.environ.get(
             "BEDROCK_MODEL", "us.anthropic.claude-sonnet-4-6"
         )
-        params = {}
+        # BedrockModel reads inference settings from top-level config, not params.
+        bedrock_config: dict[str, Any] = {}
         if not _model_uses_default_temperature_only(model_id):
-            params["temperature"] = cfg.temperature
-        params.update(_token_param("max_tokens", cfg.max_tokens))
-        return BedrockModel(model_id=model_id, params=params)
+            bedrock_config["temperature"] = cfg.temperature
+        bedrock_config.update(_token_param("max_tokens", cfg.max_tokens))
+        return BedrockModel(model_id=model_id, **bedrock_config)
 
     if provider == "openai":
         from strands.models.openai import OpenAIModel
