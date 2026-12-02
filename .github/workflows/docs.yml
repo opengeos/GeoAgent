@@ -7,6 +7,9 @@ on:
 jobs:
     deploy:
         runs-on: ubuntu-latest
+        # Required to push the built site to the gh-pages branch.
+        permissions:
+            contents: write
         steps:
             - uses: actions/checkout@v7
               with:
@@ -24,5 +27,12 @@ jobs:
             - name: PKG-TEST
               run: |
                   pytest tests/ -v
-            - run: mkdocs gh-deploy --force
+            - run: python scripts/convert_notebooks.py
+            - run: zensical build --clean --strict
+            - name: Deploy to GitHub Pages
+              uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
+              with:
+                  github_token: ${{ secrets.GITHUB_TOKEN }}
+                  publish_dir: ./site
+                  force_orphan: true
 

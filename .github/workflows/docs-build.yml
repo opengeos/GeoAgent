@@ -24,4 +24,6 @@ jobs:
             - name: PKG-TEST
               run: pytest tests/ -v
             - name: Build docs
-              run: mkdocs build --strict
+              run: |
+                  python scripts/convert_notebooks.py
+                  zensical build --clean --strict
