@@ -759,6 +759,15 @@ def test_resolve_anthropic_temperature(monkeypatch, model_id, expected_params) -
     [
         ("us.anthropic.claude-opus-4-7-v1:0", {"max_tokens": 1024}),
         ("us.anthropic.claude-sonnet-4-6", {"temperature": 0.2, "max_tokens": 1024}),
+        (
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123",
+            {"max_tokens": 1024},
+        ),
+        (
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/"
+            "us.anthropic.claude-sonnet-4-6",
+            {"temperature": 0.2, "max_tokens": 1024},
+        ),
     ],
 )
 def test_resolve_bedrock_temperature(monkeypatch, model_id, expected_config) -> None:
