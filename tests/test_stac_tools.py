@@ -336,3 +336,22 @@ def test_for_stac_registers_stac_tools(monkeypatch) -> None:
     assert "add_stac_asset_to_qgis" in names
     assert "run_pyqgis_script" not in names
     assert agent.context.metadata["integration"] == "stac"
+
+
+def test_stac_search_ranks_zero_cloud_cover_first(monkeypatch) -> None:
+    """A cloud cover of 0 is the best value, not a missing one."""
+    _install_fake_stac_modules(monkeypatch)
+    _FakeClient.items = [
+        _FakeItem("hazy", 8.0),
+        _FakeItem("unknown", None),
+        _FakeItem("spotless", 0.0),
+    ]
+    tools = {tool.tool_name: tool for tool in stac_tools()}
+
+    result = tools["search_stac_items"].__wrapped__(
+        collection="sentinel-2-l2a",
+        limit=2,
+        bbox="-84,35,-83,36",
+    )
+
+    assert [item["id"] for item in result["items"]] == ["spotless", "hazy"]
