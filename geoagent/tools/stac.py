@@ -764,7 +764,8 @@ def stac_tools(iface: Any = None, project: Any = None) -> list[Any]:
                         else 0.0
                     ),
                     _optional_float(item.get("cloud_cover")) is None,
-                    _optional_float(item.get("cloud_cover")) or 999999.0,
+                    _optional_float(item.get("cloud_cover"))
+                    or 0.0,  # unknown is sorted above
                     str(item.get("datetime") or ""),
                 )
             )
